@@ -1,0 +1,118 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: gateway
+      POSTGRES_DB: gateway_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gateway -d gateway_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  auth-service:
+    build:
+      context: .
+      target: mock-service
+    environment:
+      SERVICE_NAME: auth
+      PORT: 8001
+    ports:
+      - "8001:8001"
+
+  user-service:
+    build:
+      context: .
+      target: mock-service
+    environment:
+      SERVICE_NAME: users
+      PORT: 8002
+    ports:
+      - "8002:8002"
+    command: ["sh", "-c", "uvicorn mock_services.main:app --host 0.0.0.0 --port 8002"]
+
+  course-service:
+    build:
+      context: .
+      target: mock-service
+    environment:
+      SERVICE_NAME: courses
+      PORT: 8003
+    ports:
+      - "8003:8003"
+    command: ["sh", "-c", "uvicorn mock_services.main:app --host 0.0.0.0 --port 8003"]
+
+  payment-service:
+    build:
+      context: .
+      target: mock-service
+    environment:
+      SERVICE_NAME: payments
+      PORT: 8004
+    ports:
+      - "8004:8004"
+    command: ["sh", "-c", "uvicorn mock_services.main:app --host 0.0.0.0 --port 8004"]
+
+  notification-service:
+    build:
+      context: .
+      target: mock-service
+    environment:
+      SERVICE_NAME: notifications
+      PORT: 8005
+    ports:
+      - "8005:8005"
+    command: ["sh", "-c", "uvicorn mock_services.main:app --host 0.0.0.0 --port 8005"]
+
+  gateway:
+    build:
+      context: .
+      target: gateway
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://gateway:gateway@postgres:5432/gateway_db
+      REDIS_URL: redis://redis:6379/0
+      AUTH_SERVICE_URL: http://auth-service:8001
+      USER_SERVICE_URL: http://user-service:8002
+      COURSE_SERVICE_URL: http://course-service:8003
+      PAYMENT_SERVICE_URL: http://payment-service:8004
+      NOTIFICATION_SERVICE_URL: http://notification-service:8005
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+      user-service:
+        condition: service_started
+      course-service:
+        condition: service_started
+      payment-service:
+        condition: service_started
+      notification-service:
+        condition: service_started
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+volumes:
+  pgdata:
